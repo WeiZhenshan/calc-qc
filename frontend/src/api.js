@@ -8,14 +8,14 @@ export class ApiError extends Error {
 const pagesBuild = import.meta.env.MODE === 'pages';
 const apiBase = (import.meta.env.VITE_API_BASE_URL || (pagesBuild ? '' : '/api')).replace(/\/+$/, '');
 
-async function request(path, { method = 'GET', data, user } = {}) {
+async function request(path, { method = 'GET', data, user, signal } = {}) {
     if (pagesBuild && !/^https:\/\//i.test(apiBase)) {
         throw new ApiError(503, '本站尚未接入 HTTPS 后端，暂时无法登录或注册。');
     }
     const headers = { Accept: 'application/json' };
     if (user !== undefined) headers['X-Workspace-User'] = String(user);
     if (method !== 'GET') {
-        const csrf = await request('/auth/csrf');
+        const csrf = await request('/auth/csrf', { signal });
         headers[csrf.headerName] = csrf.token;
     }
 
@@ -29,7 +29,7 @@ async function request(path, { method = 'GET', data, user } = {}) {
 
     let response;
     try {
-        response = await fetch(apiBase + path, { method, headers, body, cache: 'no-store', credentials: 'include' });
+        response = await fetch(apiBase + path, { method, headers, body, signal, cache: 'no-store', credentials: 'include' });
     } catch {
         throw new ApiError(0, '服务器不可达');
     }
@@ -48,6 +48,20 @@ export const api = {
     register: data => request('/auth/register', { method: 'POST', data }),
     login: data => request('/auth/login', { method: 'POST', data: new URLSearchParams(data) }),
     logout: () => request('/auth/logout', { method: 'POST' }),
+    async changePassword(user, data) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 15000);
+        try {
+            return await request('/auth/password', { method: 'PUT', data, user, signal: controller.signal });
+        } catch (error) {
+            if (controller.signal.aborted) {
+                throw new ApiError(408, '修改密码请求超时，暂时无法确认结果。请确认新密码是否已生效。');
+            }
+            throw error;
+        } finally {
+            clearTimeout(timeout);
+        }
+    },
     load: user => request('/workspace', { user }),
     catalog: (user, data) => request('/workspace/catalog', { method: 'PUT', data, user }),
     snapshot: (user, data) => data

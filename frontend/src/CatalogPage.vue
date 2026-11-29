@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { initializeCatalog } from './catalogInitialization.js';
 import { readExcelRows } from './readExcelRows.js';
 import { useListPagination } from './useListPagination.js';
+import BackToTop from './BackToTop.vue';
 import ExcelPriceUpload from './ExcelPriceUpload.vue';
 import WorkSheet from './WorkSheet.vue';
 import { brandsToText, matchMarketPriceRows, retainBrandIdentity, textToBrands } from './brands.js';
@@ -14,6 +15,7 @@ const props = defineProps({
 });
 
 const text = ref('');
+const pageHeading = ref(null);
 const newTag = ref('');
 const openTag = ref('');
 const tagSearch = ref('');
@@ -184,7 +186,7 @@ async function chooseFile(event) {
 <template>
     <section v-show="active" id="page-brands" role="tabpanel" aria-labelledby="tab-brands">
         <header class="page-head">
-            <h1>品牌库</h1>
+            <h1 ref="pageHeading" tabindex="-1">品牌库</h1>
             <div v-if="section === 'brands'" class="actions catalog-actions">
                 <van-button type="primary" icon="edit" :disabled="busy" @click="editing = true">
                     {{ text === editBase ? '批量编辑' : '继续编辑' }}
@@ -259,6 +261,7 @@ async function chooseFile(event) {
             <button v-if="legacyAvailable" type="button" class="option" :disabled="busy" @click="importLegacy">导入旧版本地数据<van-icon name="exchange" /></button>
             <input ref="filePicker" hidden type="file" accept=".json,application/json" @change="chooseFile">
         </section>
+        <BackToTop v-if="active" :heading="pageHeading" />
         <WorkSheet v-model="tagSheetOpen" :title="(tagBrand?.name || '') + '的标签'">
             <template v-if="tagBrand">
                 <van-search v-model="tagQuery" placeholder="搜索标签" aria-label="搜索可分配标签" />
