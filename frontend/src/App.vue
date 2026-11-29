@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import AuthPanel from './AuthPanel.vue';
 import CalculatorPage from './CalculatorPage.vue';
 import CatalogPage from './CatalogPage.vue';
+import WorkSheet from './WorkSheet.vue';
 import { canEditCatalog, roleNames } from './roles.js';
 import { useWorkspace } from './workspace.js';
 import { download, encodeBackup, parseBackup, readLegacyStorage } from './backup.js';
@@ -14,6 +15,11 @@ const page = ref('calc');
 const toast = ref('');
 const legacy = ref(readLegacyStorage());
 const toastHost = ref(null);
+const passwordOpen = ref(false);
+const currentPassword = ref('');
+const newPassword = ref('');
+const confirmPassword = ref('');
+const passwordError = ref('');
 const scrollPositions = { calc: 0, brands: 0, profile: 0 };
 const catalogAccess = computed(() => canEditCatalog(user.value?.role));
 const destinations = computed(() => [
@@ -22,6 +28,11 @@ const destinations = computed(() => [
     { name: 'profile', label: '用户中心', icon: 'contact-o' },
 ]);
 watch(catalogAccess, allowed => { if (!allowed && page.value === 'brands') navigate('calc'); });
+watch(user, account => { if (!account) passwordOpen.value = false; });
+watch(passwordOpen, open => {
+    if (open) return;
+    currentPassword.value = newPassword.value = confirmPassword.value = passwordError.value = '';
+});
 let toastTimer;
 
 async function navigate(name) {
@@ -118,6 +129,22 @@ async function signOut() {
         notify(error.message);
     }
 }
+
+async function savePassword() {
+    passwordError.value = '';
+    if (newPassword.value !== confirmPassword.value) {
+        passwordError.value = '两次输入的新密码不一致';
+        return;
+    }
+    try {
+        if (!await app.changePassword({ currentPassword: currentPassword.value, newPassword: newPassword.value })) return;
+        passwordOpen.value = false;
+        await nextTick();
+        notify('密码已修改');
+    } catch (error) {
+        if (passwordOpen.value) passwordError.value = error.message;
+    }
+}
 </script>
 
 <template>
@@ -151,8 +178,34 @@ async function signOut() {
                     <div><dt>密码</dt><dd><span aria-label="密码已设置">••••••••</span></dd></div>
                     <div><dt>角色</dt><dd>{{ roleNames[user.role] || '商户' }}</dd></div>
                 </dl>
-                <van-button class="profile-logout" :disabled="busy" @click="signOut">退出登录</van-button>
+                <div class="profile-actions">
+                    <van-button :disabled="busy" @click="passwordOpen = true">修改密码</van-button>
+                    <van-button :disabled="busy" @click="signOut">退出登录</van-button>
+                </div>
             </section>
+            <WorkSheet v-model="passwordOpen" title="修改密码" :busy="busy">
+                <form class="form-stack" @submit.prevent="savePassword">
+                    <input type="text" name="username" autocomplete="username" :value="user.username" hidden>
+                    <label>当前密码
+                        <input v-model="currentPassword" type="password" name="current-password" autocomplete="current-password"
+                            required maxlength="72" :readonly="busy" autofocus>
+                    </label>
+                    <label>新密码
+                        <input v-model="newPassword" type="password" name="new-password" autocomplete="new-password" aria-describedby="new-password-hint"
+                            required minlength="8" maxlength="72" :readonly="busy">
+                    </label>
+                    <label>确认新密码
+                        <input v-model="confirmPassword" type="password" name="confirm-password" autocomplete="new-password"
+                            required minlength="8" maxlength="72" :readonly="busy">
+                    </label>
+                    <p id="new-password-hint" class="hint">新密码至少 8 位，最多 72 字节。</p>
+                    <p v-if="passwordError" class="auth-error" role="alert">{{ passwordError }}</p>
+                    <div class="sheet-actions">
+                        <van-button :disabled="busy" @click="passwordOpen = false">取消</van-button>
+                        <van-button type="primary" native-type="submit" :loading="busy">保存新密码</van-button>
+                    </div>
+                </form>
+            </WorkSheet>
         </main>
         <nav class="bottom-nav" aria-label="主导航">
             <van-tabbar :model-value="page" :fixed="false" :border="false" aria-label="工作区页面"

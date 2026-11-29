@@ -169,6 +169,24 @@ export function useWorkspace() {
         }
     }
 
+    async function changePassword(credentials) {
+        if (!user.value || busy.value) return false;
+        busy.value = true;
+        const accountId = user.value.id;
+        try {
+            await api.changePassword(accountId, credentials);
+            return user.value?.id === accountId;
+        } catch (error) {
+            if (error.status === 401 && user.value?.id === accountId) {
+                invalidate();
+                notice.value = error.message;
+            }
+            throw error;
+        } finally {
+            busy.value = false;
+        }
+    }
+
     async function send(kind, id, value) {
         if (kind === 'catalog') return api.catalog(id, value);
         if (kind === 'snapshot') return api.snapshot(id, value);
@@ -343,5 +361,5 @@ export function useWorkspace() {
         window.removeEventListener('storage', accountChanged);
     });
 
-    return { user, state, draft, ready, busy, offline, notice, hasChanges, authenticate, signOut, commit, reconnect };
+    return { user, state, draft, ready, busy, offline, notice, hasChanges, authenticate, signOut, changePassword, commit, reconnect };
 }

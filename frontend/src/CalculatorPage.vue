@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { buildBrandIndex, matchBrand, matchMarketPriceRows, newBrandId, parseLine, validCatalogPrice } from './brands.js';
 import { calculateRow, money, rowValues, snapshotFromDraft, summarize } from './calculation.js';
 import { useListPagination } from './useListPagination.js';
+import BackToTop from './BackToTop.vue';
 import ExcelPriceUpload from './ExcelPriceUpload.vue';
 import WorkSheet from './WorkSheet.vue';
 import { calculationCsv, download } from './backup.js';
@@ -28,6 +29,13 @@ const editingPrice = ref(null);
 const editingRow = ref(null);
 const pinsExpanded = ref(true);
 const tableHead = ref(null);
+const pinGroup = ref(null);
+const pinGroupHeight = ref(0);
+const pageHeading = ref(null);
+const balanceCard = ref(null);
+const showFloatingBalance = ref(false);
+const floatingBalance = ref(null);
+const floatingBalanceHeight = ref(0);
 const byName = new Intl.Collator('zh-CN-u-co-pinyin', { numeric: true });
 const adding = ref(false);
 const more = ref(false);
@@ -98,14 +106,22 @@ const pinnedRows = computed(() => sortedRows.value.filter(isPinned));
 const otherRows = computed(() => rows.value.filter(row => !isPinned(row)));
 const { page, pageCount, pageRows, listStart, readPage } =
     useListPagination(otherRows, [query, filter, sortKey, descending]);
-const groups = computed(() => [
-    { key: 'pinned', rows: pinsExpanded.value ? pinnedRows.value : [] },
-    { key: 'other', rows: pageRows.value },
-]);
+const groups = computed(() => {
+    const result = [];
+    if (pinnedRows.value.length) {
+        result.push({ key: 'pinned', rows: pinsExpanded.value ? pinnedRows.value : [] });
+    }
+    result.push({ key: 'other', rows: pageRows.value });
+    return result;
+});
 
 // Wait until focus leaves the row, so moving from price to quantity keeps the same inputs.
-function beginRowEdit(id, pinned) {
+function beginRowEdit(id, pinned, target) {
     if (editingRow.value?.id !== id) editingRow.value = { id, pinned };
+    if (!pinned && pinGroup.value &&
+        target.getBoundingClientRect().top < pinGroup.value.getBoundingClientRect().bottom) {
+        target.scrollIntoView({ block: 'nearest' });
+    }
 }
 
 function endRowEdit(event) {
@@ -123,9 +139,46 @@ watch(() => props.catalog.tags, tags => {
 watch(() => props.active, active => {
     if (!active) tagMenu.value = false;
 });
+watch([balanceCard, () => props.active], ([card, active], _, onCleanup) => {
+    showFloatingBalance.value = false;
+    if (!active || !card) return;
+    const observer = new IntersectionObserver(([entry]) => {
+        showFloatingBalance.value = !entry.isIntersecting && entry.boundingClientRect.bottom <= 0;
+    });
+    observer.observe(card);
+    onCleanup(() => observer.disconnect());
+}, { flush: 'post' });
+watch(floatingBalance, (card, _, onCleanup) => {
+    floatingBalanceHeight.value = 0;
+    if (!card) return;
+    const observer = new ResizeObserver(() => {
+        floatingBalanceHeight.value = card.offsetHeight;
+    });
+    observer.observe(card);
+    onCleanup(() => observer.disconnect());
+}, { flush: 'post' });
+watch(pinGroup, (group, _, onCleanup) => {
+    pinGroupHeight.value = 0;
+    if (!group) return;
+    const observer = new ResizeObserver(() => {
+        pinGroupHeight.value = group.offsetHeight;
+    });
+    observer.observe(group);
+    onCleanup(() => observer.disconnect());
+}, { flush: 'post' });
 
 function update(id, field, value) {
     props.draft[id] = { ...props.draft[id], [field]: value };
+}
+
+async function togglePins() {
+    const revealRows = !pinsExpanded.value &&
+        tableHead.value.getBoundingClientRect().bottom < pinGroup.value.getBoundingClientRect().top;
+    pinsExpanded.value = !pinsExpanded.value;
+    if (revealRows) {
+        await nextTick();
+        tableHead.value?.scrollIntoView({ block: 'start' });
+    }
 }
 
 function clearMarketPrices() {
@@ -287,16 +340,17 @@ function runAction(action) {
 </script>
 
 <template>
-    <section v-show="active" id="page-calc" role="tabpanel" aria-labelledby="tab-calc">
+    <section v-show="active" id="page-calc" role="tabpanel" aria-labelledby="tab-calc"
+        :style="{ '--floating-balance-height': floatingBalanceHeight + 'px', '--pin-group-height': pinGroupHeight + 'px' }">
         <header class="page-head">
-            <h1>差价计算</h1>
+            <h1 ref="pageHeading" tabindex="-1">差价计算</h1>
             <div class="actions">
                 <van-button type="primary" icon="passed" aria-label="保存计算" :disabled="busy" @click="save">保存计算</van-button>
                 <van-button icon="ellipsis" class="icon-button" aria-label="更多计算操作" @click="more = true" />
             </div>
         </header>
 
-        <section class="balance" aria-label="全部品牌计算汇总">
+        <section ref="balanceCard" class="balance" aria-label="全部品牌计算汇总">
             <div class="balance-main">
                 <div class="balance-label"><van-icon name="balance-o" aria-hidden="true" />利润差价</div>
                 <strong class="balance-amount">{{ money(totals.profit) }}</strong>
@@ -331,10 +385,11 @@ function runAction(action) {
                 </button>
                 <span>市场价</span><span>数量</span><span>小计差价</span>
             </div>
-            <template v-for="group in groups" :key="group.key">
-                <div v-if="group.key === 'pinned' && pinnedRows.length" class="pin-heading">
-                    <button type="button" class="pin-toggle" :aria-expanded="pinsExpanded" @click="pinsExpanded = !pinsExpanded">
-                        <strong>已填市场价 · {{ pinnedRows.length }} 款</strong>
+            <div v-for="group in groups" :key="group.key" :class="group.key === 'pinned' ? 'pin-group' : 'ledger-flow'"
+                :ref="el => { if (group.key === 'pinned') pinGroup = el }">
+                <div v-if="group.key === 'pinned'" class="pin-heading">
+                    <button type="button" class="pin-toggle" :aria-expanded="pinsExpanded" aria-controls="pinned-price-rows" @click="togglePins">
+                        <strong>已填市场价 <span>· {{ pinnedRows.length }} 款</span></strong>
                         <span>{{ pinsExpanded ? '收起' : '展开' }} <van-icon :name="pinsExpanded ? 'arrow-up' : 'arrow-down'" aria-hidden="true" /></span>
                     </button>
                     <button type="button" class="text-button danger pin-clear" :disabled="busy"
@@ -343,34 +398,36 @@ function runAction(action) {
                 <div v-if="group.key === 'other'" :ref="el => { listStart = el }" tabindex="-1" class="other-heading">
                     <strong v-if="pinnedRows.length && otherRows.length">待填市场价 · {{ otherRows.length }} 款</strong>
                 </div>
-                <div v-for="{ brand, result, values } in group.rows" :key="brand.id" class="brand-row row-grid"
-                    @focusin="beginRowEdit(brand.id, group.key === 'pinned')" @focusout="endRowEdit">
-                    <div class="row-identity">
-                        <div class="brand-info">
-                            <strong>{{ brand.name }}</strong>
-                            <div v-if="brand.tags.length" class="row-tags">
-                                <button v-for="tag in brand.tags" :key="tag" type="button" class="tag-link"
-                                    :aria-pressed="filter === tag" @click="chooseTag(filter === tag ? '' : tag)">{{ tag }}</button>
+                <div :id="group.key === 'pinned' ? 'pinned-price-rows' : undefined" :class="{ 'pin-rows': group.key === 'pinned' }">
+                    <div v-for="{ brand, result, values } in group.rows" :key="brand.id" class="brand-row row-grid"
+                        @focusin="beginRowEdit(brand.id, group.key === 'pinned', $event.target)" @focusout="endRowEdit">
+                        <div class="row-identity">
+                            <div class="brand-info">
+                                <strong>{{ brand.name }}</strong>
+                                <div v-if="brand.tags.length" class="row-tags">
+                                    <button v-for="tag in brand.tags" :key="tag" type="button" class="tag-link"
+                                        :aria-pressed="filter === tag" @click="chooseTag(filter === tag ? '' : tag)">{{ tag }}</button>
+                                </div>
                             </div>
+                            <output class="difference" :class="{ loss: result?.profit < 0, pending: !result }"
+                                :aria-label="brand.name + ' 小计差价'">{{ result ? (result.profit > 0 ? '+' : '') + money(result.profit) : '待计算' }}</output>
                         </div>
-                        <output class="difference" :class="{ loss: result?.profit < 0, pending: !result }"
-                            :aria-label="brand.name + ' 小计差价'">{{ result ? (result.profit > 0 ? '+' : '') + money(result.profit) : '待计算' }}</output>
+                        <label class="entry wholesale"><span>批发价</span>
+                            <input :aria-label="brand.name + ' 批发价'" type="number" inputmode="decimal" step="any" min="0"
+                                :disabled="busy" :value="values.wholesale" @focus="editingPrice = { id: brand.id, value: values.wholesale }"
+                                @blur="editingPrice = null" @input="update(brand.id, 'wholesale', $event.target.value)">
+                        </label>
+                        <label class="entry market"><span>市场价</span>
+                            <input :aria-label="brand.name + ' 市场价'" type="number" inputmode="decimal" placeholder="待填写" step="any" min="0"
+                                :disabled="busy" :value="values.market" @input="update(brand.id, 'market', $event.target.value)">
+                        </label>
+                        <label class="entry quantity"><span>数量（条）</span>
+                            <input :aria-label="brand.name + ' 数量'" type="number" inputmode="numeric" min="1" max="9999" step="1"
+                                :disabled="busy" :value="values.quantity" @input="update(brand.id, 'quantity', $event.target.value)">
+                        </label>
                     </div>
-                    <label class="entry wholesale"><span>批发价</span>
-                        <input :aria-label="brand.name + ' 批发价'" type="number" inputmode="decimal" step="any" min="0"
-                            :disabled="busy" :value="values.wholesale" @focus="editingPrice = { id: brand.id, value: values.wholesale }"
-                            @blur="editingPrice = null" @input="update(brand.id, 'wholesale', $event.target.value)">
-                    </label>
-                    <label class="entry market"><span>市场价</span>
-                        <input :aria-label="brand.name + ' 市场价'" type="number" inputmode="decimal" placeholder="待填写" step="any" min="0"
-                            :disabled="busy" :value="values.market" @input="update(brand.id, 'market', $event.target.value)">
-                    </label>
-                    <label class="entry quantity"><span>数量（条）</span>
-                        <input :aria-label="brand.name + ' 数量'" type="number" inputmode="numeric" min="1" max="9999" step="1"
-                            :disabled="busy" :value="values.quantity" @input="update(brand.id, 'quantity', $event.target.value)">
-                    </label>
                 </div>
-            </template>
+            </div>
             <div v-if="!rows.length" class="empty-state">
                 <van-icon name="search" /><p>{{ query || filter ? '没有匹配的品牌' : hiddenCount ? '当前品牌均已移除' : '品牌库为空' }}</p>
                 <button v-if="query || filter" type="button" class="text-button" @click="query = ''; chooseTag('')">清除筛选条件</button>
@@ -380,6 +437,20 @@ function runAction(action) {
                 <template #pageDesc><span aria-live="polite">第 {{ page }} / {{ pageCount }} 页</span></template>
             </van-pagination>
         </section>
+
+        <Transition name="floating-balance">
+            <dl v-show="active && showFloatingBalance" ref="floatingBalance" class="floating-balance"
+                :class="{ 'is-visible': active && showFloatingBalance }" aria-hidden="true">
+                <div class="floating-profit">
+                    <dt>利润差价</dt>
+                    <dd>{{ money(totals.profit) }}</dd>
+                    <dd class="floating-count">{{ totals.count }} 款 · {{ totalQuantity }} 条</dd>
+                </div>
+                <div><dt>总成本</dt><dd>{{ money(totals.cost) }}</dd></div>
+                <div><dt>市场价合计</dt><dd>{{ money(totals.revenue) }}</dd></div>
+            </dl>
+        </Transition>
+        <BackToTop v-if="active" :heading="pageHeading" />
 
         <WorkSheet v-model="tagMenu" title="按标签筛选">
             <van-search v-if="catalog.tags.length" v-model="tagQuery" placeholder="搜索标签" aria-label="查找筛选标签" />
