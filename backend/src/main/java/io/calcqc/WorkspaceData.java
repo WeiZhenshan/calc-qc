@@ -43,6 +43,18 @@ final class WorkspaceData {
             @NotNull @Size(max = 5000) List<@NotNull @Valid SnapshotItem> items) {
     }
 
+    record MarketPrice(
+            @NotNull(message = "缺少品规 ID") UUID brandId,
+            String name,
+            @NotNull(message = "缺少市场价")
+            @Positive(message = "市场价必须大于零")
+            @Digits(integer = 9, fraction = 6, message = "市场价格式超出支持范围") BigDecimal market) {}
+
+    record MarketPrices(
+            @NotNull(message = "缺少品牌库版本") @PositiveOrZero Long catalogRevision,
+            @NotNull(message = "缺少市场价明细")
+            @Size(min = 1, max = 200, message = "请保存 1 到 200 条市场价") List<@NotNull @Valid MarketPrice> items) {}
+
     record WorkspaceState(@NotNull @Valid Catalog catalog, @Valid Snapshot snapshot) {
     }
 

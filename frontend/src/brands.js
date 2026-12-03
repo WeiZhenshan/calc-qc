@@ -1,4 +1,7 @@
 import brandAliases from '../../docs/data/brand-aliases.json' with { type: 'json' };
+import { newId as newBrandId } from './ids.js';
+
+export { newBrandId };
 
 // ---- 品牌索引 ----
 export function buildBrandIndex(brands) {
@@ -231,15 +234,6 @@ export function textToBrands(text) {
 export function validCatalogPrice(value) {
     return Number.isFinite(value) && value > 0 && value < 1e9
         && Number(value.toFixed(6)) === value;
-}
-
-export function newBrandId() {
-    if (globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID();
-    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
-    bytes[6] = (bytes[6] & 15) | 64;
-    bytes[8] = (bytes[8] & 63) | 128;
-    const id = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
-    return [id.slice(0, 8), id.slice(8, 12), id.slice(12, 16), id.slice(16, 20), id.slice(20)].join('-');
 }
 
 // Match occurrences by name so reordering retains each brand's stable ID and tags.

@@ -20,7 +20,7 @@ async function request(path, { method = 'GET', data, user, signal } = {}) {
     }
 
     let body;
-    if (data instanceof URLSearchParams) {
+    if (data instanceof URLSearchParams || data instanceof FormData) {
         body = data;
     } else if (data !== undefined) {
         headers['Content-Type'] = 'application/json';
@@ -63,6 +63,15 @@ export const api = {
         }
     },
     load: user => request('/workspace', { user }),
+    assistantModels: signal => request('/assistant/models', { signal }),
+    assistantVoice: signal => request('/assistant/voice', { signal }),
+    transcribeAssistantVoice: (user, data, signal) => request('/assistant/voice/transcribe', { method: 'POST', data, user, signal }),
+    assistantChat: (user, data, signal) => request('/assistant/chat', { method: 'POST', data, user, signal }),
+    assistantHistory: (user, page, signal) => request(`/assistant/conversations?page=${page}`, { user, signal }),
+    assistantConversation: (user, id, signal) => request(`/assistant/conversations/${id}`, { user, signal }),
+    deleteAssistantConversation: (user, id, signal) => request(`/assistant/conversations/${id}`, { method: 'DELETE', user, signal }),
+    assistantMarketPrices: (user, data) => request('/assistant/market-prices', { method: 'POST', data, user }),
+    assistantCatalogMarketPrices: (user, data) => request('/assistant/catalog-market-prices', { method: 'POST', data, user }),
     catalog: (user, data) => request('/workspace/catalog', { method: 'PUT', data, user }),
     snapshot: (user, data) => data
         ? request('/workspace/snapshot', { method: 'PUT', data, user })

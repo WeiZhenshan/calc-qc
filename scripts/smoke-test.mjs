@@ -125,13 +125,36 @@ await expect(await a('/api/workspace/backup', { user: alice.id, method: 'PUT', b
 const afterFailure = await (await expect(await a('/api/workspace', { user: alice.id }), 200)).json();
 assert.deepEqual(afterFailure, state);
 const imported = { catalog: { ...updated, brands: updated.brands.slice().reverse() }, snapshot };
-await expect(await a('/api/workspace/backup', { user: alice.id, method: 'PUT', body: imported }), 200);
+const restored = await (await expect(await a('/api/workspace/backup', {
+    user: alice.id, method: 'PUT', body: imported,
+}), 200)).json();
+
+const sharedMarketPath = '/api/assistant/catalog-market-prices';
+const price = { brandId: brand.id, market: '167.125' };
+const sharedUpdate = { catalogRevision: restored.catalog.revision, items: [price] };
+await expect(await b(sharedMarketPath, { user: bob.id, method: 'POST', body: sharedUpdate }), 403);
+assignFixtureRole('ACCOUNT_MANAGER');
+await expect(await a(sharedMarketPath, {
+    user: alice.id, method: 'POST', body: { ...sharedUpdate, items: [price, { ...price, brandId: randomUUID() }] },
+}), 400);
+const savedCatalog = await (await expect(await a(sharedMarketPath, {
+    user: alice.id, method: 'POST', body: sharedUpdate,
+}), 200)).json();
+assert.deepEqual(savedCatalog, {
+    ...restored.catalog,
+    revision: restored.catalog.revision + 1,
+    brands: restored.catalog.brands.map(row => row.id === brand.id ? { ...row, market: 167.125 } : row),
+});
+await expect(await a(sharedMarketPath, { user: alice.id, method: 'POST', body: sharedUpdate }), 409);
+const aliceAfterSharedUpdate = await (await expect(await a('/api/workspace', { user: alice.id }), 200)).json();
+assert.deepEqual(aliceAfterSharedUpdate.snapshot.items, [item]);
+
 await expect(await a('/api/workspace/snapshot', { user: alice.id, method: 'DELETE' }), 204);
 assert.equal((await (await a('/api/workspace', { user: alice.id })).json()).snapshot, null);
 await expect(await a('/api/auth/logout', { method: 'POST' }), 204);
 await expect(await a('/api/workspace', { user: alice.id }), 401);
 const bobFinal = await (await b('/api/workspace', { user: bob.id })).json();
-assert.deepEqual(bobFinal.catalog.brands, imported.catalog.brands);
+assert.deepEqual(bobFinal.catalog, savedCatalog);
 assert.deepEqual(bobFinal.snapshot.items, [bobItem]);
 
-console.log('静态资源和离线清单、注册登录退出、CSRF、用户隔离、品牌版本冲突、快照和备份回滚验证通过。');
+console.log('静态资源和离线清单、注册登录退出、CSRF、用户隔离、共享市场价持久化和权限、品牌版本冲突、快照和备份回滚验证通过。');

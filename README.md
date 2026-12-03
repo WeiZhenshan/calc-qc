@@ -76,6 +76,33 @@ npm run dev --prefix frontend
 
 开发入口默认为 [http://localhost:5173](http://localhost:5173)，`/api` 默认转发到 `http://127.0.0.1:8080`。改动后端 `PORT` 后，可用 `CALC_QC_API_TARGET` 指定对应的代理地址。
 
+### 智能助手
+
+登录后从底部最左侧打开「智能助手」。输入 `@` 打开品牌库联想，继续输入文字或数字可筛选品规。可附上一份 XLSX、CSV 或 TXT。XLSX 读取首个工作表，CSV 和 TXT 使用 UTF-8。每份文件最多 2 MB，提取内容最多 10,000 字符。发送时，所选模型会收到近期对话和附件内容。
+
+在发送按钮左侧可以查看当前模型并选择思考强度。DeepSeek V4.1 Flash 支持关闭、低、高和最高四档。页面会记住本次打开期间选择的档位。
+
+每轮成功回复后，对话会保存到当前账号。点右上角的时钟图标可打开历史列表、继续对话或删除记录。点「新对话」可另开一段会话，之前的对话仍在历史列表里。模型每次最多收到同一对话最近四轮问答和本次消息。
+
+点左侧的「＋」添加附件，点「发送」后附件会随消息提交。
+
+点「＋」右侧的话筒开始录音，再点一次停止并转文字。每次最多录 60 秒，转写文字填入草稿，可修改后再发送。手机浏览器需要使用 HTTPS 才能打开麦克风，本机开发也可使用 `localhost`。
+
+在服务端设置阿里云百炼的 `SPEECH_TO_TEXT_API_KEY` 启用语音转文字。默认模型是 `qwen-audio-3.0-asr-flash`。`sk-sp-` 开头的 Token Plan Key 使用套餐专用语音接口，其他百炼 Key 默认使用华北 2（北京）的 DashScope 接口。可通过 `SPEECH_TO_TEXT_URL` 指定完整的 DashScope HTTP 地址。Docker Compose 从 `.env` 传入配置，独立启动 Java 后端时在启动环境中提供变量。修改配置后重启 Java 后端。
+
+助手可查品牌库、用程序计算差价、读取报价附件，或按要求读取本人的已保存计算。试算结果可回填到计算器草稿。要保存对话中录入的市场价，可以说「保存本次市场价」，核对品规和价格后点击回复里的保存按钮。保存仅更新本人计算记录中对应品规的市场价。
+
+客户经理和管理员也可以说「把硬中华 400 元/条登记到共享品牌库」，或上传报价表并要求更新共享品牌库。核对清单后点击「登记到共享品牌库」，对应品规的共享市场价即会更新。
+
+Pi Agent 使用 Node.js 22.19 或以上版本。Docker Compose 会启动内部 Agent 服务；在 `.env` 中填入 `DEEPSEEK_API_KEY` 后重新启动 Compose。分开开发时，从仓库根目录运行以下命令，并在启动 Agent 的终端设置 `DEEPSEEK_API_KEY`。
+
+```bash
+npm ci --prefix agent --ignore-scripts
+npm start --prefix agent
+```
+
+Agent 默认只监听 `127.0.0.1:3010`，由 Spring Boot 的已登录接口访问。独立运行 JAR 时也可用 `CALC_QC_AGENT_URL` 调整 Agent 地址。模型密钥只配置给 Agent。没有密钥时，仍可使用模型选择、附件和品牌联想，发送会在所选模型配置后启用。
+
 ## 构建与验证
 
 ```bash
@@ -109,6 +136,7 @@ API 入口需允许 Pages 的精确来源发起携带凭据的请求，并放行
 | --- | --- |
 | [`frontend/`](frontend/) | Vue 3、Vite、Vant，负责计算器、品牌库界面和离线工作区 |
 | [`backend/`](backend/) | Spring Boot、Spring Security、MySQL，负责账号、共享目录与快照 |
+| [`agent/`](agent/) | Pi Agent Core，负责智能助手对话及模型调用 |
 | [Flyway 迁移](backend/src/main/resources/db/migration/) | 业务表结构、共享目录初始化和旧快照迁移 |
 | [`deploy/`](deploy/) | 仓库保留的部署 JAR 和空库初始化 SQL |
 | [架构](docs/architecture/README.md) · [接口](docs/api/README.md) · [数据库](docs/database/README.md) | 请求链路、会话协议和表结构 |

@@ -6,6 +6,16 @@ COPY frontend/ frontend/
 COPY docs/data/ docs/data/
 RUN npm --prefix frontend run build
 
+FROM node:22-bookworm-slim AS pi-agent
+WORKDIR /app/agent
+COPY agent/package*.json ./
+RUN npm ci --omit=dev --ignore-scripts
+COPY agent/src/ src/
+COPY docs/data/brand-aliases.json /app/docs/data/brand-aliases.json
+USER node
+EXPOSE 3010
+CMD ["node", "src/server.js"]
+
 FROM maven:3.9-eclipse-temurin-17 AS backend
 WORKDIR /build
 COPY backend/ backend/

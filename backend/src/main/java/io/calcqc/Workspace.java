@@ -31,11 +31,7 @@ class Workspace {
 
     @Transactional
     public Catalog saveCatalog(long userId, Catalog catalog) {
-        if (!lockRole(userId).canEditCatalog()) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前角色无权修改品牌库");
-        }
-        long revision = jdbc.queryForObject(
-                "SELECT revision FROM shared_catalog WHERE id = 1 FOR UPDATE", Long.class);
+        long revision = lockCatalogForEdit(userId);
         if (catalog.revision() != revision) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "品牌库已在其他页面修改，请重新加载后再保存");
         }
@@ -106,17 +102,66 @@ class Workspace {
             rows.add(new Object[] {userId, brandId, item.wholesale(), item.market(), item.quantity(), item.hidden()});
         }
 
-        Instant savedAt = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
-        jdbc.update("""
-                INSERT INTO calc_snapshot (user_id, saved_at) VALUES (?, ?) AS incoming
-                ON DUPLICATE KEY UPDATE saved_at = incoming.saved_at
-                """, userId, Timestamp.from(savedAt));
+        Instant savedAt = touchSnapshot(userId);
         jdbc.update("DELETE FROM user_calculation_item WHERE user_id = ?", userId);
         jdbc.batchUpdate("""
                 INSERT INTO user_calculation_item (user_id, brand_id, wholesale_override, market_override, quantity,
                     is_hidden) VALUES (?, ?, ?, ?, ?, ?)
                 """, rows);
         return new Snapshot(savedAt, snapshot.items());
+    }
+
+    @Transactional
+    public Snapshot saveMarketPrices(long userId, MarketPrices prices) {
+        lockRole(userId);
+        long revision = jdbc.queryForObject("SELECT revision FROM shared_catalog WHERE id = 1 FOR SHARE", Long.class);
+        if (revision != prices.catalogRevision()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "品牌库已变更，请重新确认要保存的市场价");
+        }
+        validateMarketPriceBrands(prices.items());
+        var rows = prices.items().stream().map(price -> new Object[] {
+                userId, price.brandId().toString(), price.market().stripTrailingZeros().toPlainString()
+        }).toList();
+        touchSnapshot(userId);
+        jdbc.batchUpdate("""
+                INSERT INTO user_calculation_item (user_id, brand_id, market_override, is_hidden)
+                VALUES (?, ?, ?, FALSE) AS incoming
+                ON DUPLICATE KEY UPDATE market_override = incoming.market_override
+                """, rows);
+        return loadSnapshot(userId);
+    }
+
+    @Transactional
+    public Catalog saveCatalogMarketPrices(long userId, MarketPrices prices) {
+        long revision = lockCatalogForEdit(userId);
+        if (revision != prices.catalogRevision()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "共享品牌库已变更，请重新确认要登记的市场价");
+        }
+        validateMarketPriceBrands(prices.items());
+        var rows = prices.items().stream().map(price -> new Object[] {
+                price.market(), price.brandId().toString()
+        }).toList();
+        jdbc.batchUpdate("UPDATE shared_brand SET market = ? WHERE id = ?", rows);
+        jdbc.update("UPDATE shared_catalog SET revision = revision + 1 WHERE id = 1");
+        return loadCatalog(revision + 1);
+    }
+
+    private void validateMarketPriceBrands(List<MarketPrice> prices) {
+        var catalogIds = new HashSet<>(brandIds());
+        var seen = new HashSet<UUID>();
+        for (MarketPrice price : prices) {
+            if (!seen.add(price.brandId())) badRequest("市场价明细包含重复品规");
+            if (!catalogIds.contains(price.brandId().toString())) badRequest("市场价明细包含无效品规");
+        }
+    }
+
+    private Instant touchSnapshot(long userId) {
+        Instant savedAt = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        jdbc.update("""
+                INSERT INTO calc_snapshot (user_id, saved_at) VALUES (?, ?) AS incoming
+                ON DUPLICATE KEY UPDATE saved_at = incoming.saved_at
+                """, userId, Timestamp.from(savedAt));
+        return savedAt;
     }
 
     @Transactional
@@ -168,6 +213,13 @@ class Workspace {
 
     private List<String> brandIds() {
         return jdbc.queryForList("SELECT id FROM shared_brand", String.class);
+    }
+
+    private long lockCatalogForEdit(long userId) {
+        if (!lockRole(userId).canEditCatalog()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前角色无权修改品牌库");
+        }
+        return jdbc.queryForObject("SELECT revision FROM shared_catalog WHERE id = 1 FOR UPDATE", Long.class);
     }
 
     private AccountRole lockRole(long userId) {

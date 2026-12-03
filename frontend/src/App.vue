@@ -1,6 +1,8 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import AuthPanel from './AuthPanel.vue';
+import AssistantPage from './AssistantPage.vue';
+import BotIcon from './BotIcon.vue';
 import CalculatorPage from './CalculatorPage.vue';
 import CatalogPage from './CatalogPage.vue';
 import WorkSheet from './WorkSheet.vue';
@@ -20,9 +22,10 @@ const currentPassword = ref('');
 const newPassword = ref('');
 const confirmPassword = ref('');
 const passwordError = ref('');
-const scrollPositions = { calc: 0, brands: 0, profile: 0 };
+const scrollPositions = { assistant: 0, calc: 0, brands: 0, profile: 0 };
 const catalogAccess = computed(() => canEditCatalog(user.value?.role));
 const destinations = computed(() => [
+    { name: 'assistant', label: '智能助手' },
     { name: 'calc', label: '计算器', icon: 'balance-list-o' },
     ...(catalogAccess.value ? [{ name: 'brands', label: '品牌库', icon: 'apps-o' }] : []),
     { name: 'profile', label: '用户中心', icon: 'contact-o' },
@@ -88,6 +91,13 @@ function saveSnapshot(snapshot) {
     return commit('snapshot', snapshot, snapshot ? '当前计算已保存' : '已清空当前计算');
 }
 
+async function applyAssistantDraft(patch) {
+    if (!app.applyAssistantDraft(patch)) return false;
+    await navigate('calc');
+    notify(`已回填 ${patch.items.length} 项，点「保存计算」可保存`);
+    return true;
+}
+
 async function importBackup(data) {
     const workspace = parseBackup(data, state.value.catalog.revision);
     if (!window.confirm('导入将替换所有账号共用的品牌库和标签，以及你自己的计算快照。确定继续吗？')) return;
@@ -123,7 +133,7 @@ async function signOut() {
     try {
         await app.signOut();
         page.value = 'calc';
-        scrollPositions.calc = scrollPositions.brands = scrollPositions.profile = 0;
+        scrollPositions.assistant = scrollPositions.calc = scrollPositions.brands = scrollPositions.profile = 0;
         window.scrollTo(0, 0);
     } catch (error) {
         notify(error.message);
@@ -166,6 +176,9 @@ async function savePassword() {
                 <van-button size="small" :disabled="busy" @click="reconnect()">连接并同步</van-button>
                 <van-button v-if="hasChanges && !offline" size="small" :disabled="busy" @click="reconnect(true)">放弃改动</van-button>
             </aside>
+            <AssistantPage :key="user.id" :active="page === 'assistant'" :user-id="user.id"
+                :brands="state.catalog.brands" :offline="offline" :busy="busy" :can-edit-catalog="catalogAccess"
+                :apply-draft="applyAssistantDraft" :save-market-prices="app.saveAssistantMarketPrices" />
             <CalculatorPage :can-edit-catalog="catalogAccess" :active="page === 'calc'" :catalog="state.catalog" :draft="draft" :busy="busy"
                 :save-catalog="saveCatalog" :save-snapshot="saveSnapshot" :notify="notify" />
             <CatalogPage v-if="catalogAccess" :active="page === 'brands'" :catalog="state.catalog" :busy="busy"
@@ -214,6 +227,7 @@ async function savePassword() {
                     :name="item.name" :aria-label="item.label" :icon="item.icon" :aria-controls="'page-' + item.name"
                     :aria-current="page === item.name ? 'page' : undefined" :tabindex="page === item.name ? 0 : -1"
                     @keydown.enter.prevent="navigate(item.name)" @keydown.space.prevent="navigate(item.name)">
+                    <template v-if="item.name === 'assistant'" #icon><BotIcon class="nav-bot" /></template>
                     {{ item.label }}
                 </van-tabbar-item>
             </van-tabbar>
@@ -223,3 +237,7 @@ async function savePassword() {
         <div class="toast" role="status">{{ toast }}</div>
     </Teleport>
 </template>
+
+<style scoped>
+.nav-bot { display: block; }
+</style>
