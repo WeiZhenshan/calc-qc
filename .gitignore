@@ -18,6 +18,7 @@ Thumbs.db
 frontend/node_modules/
 frontend/dist/
 backend/target/
+agent/node_modules/
 
 # Local database and running services
 .local/

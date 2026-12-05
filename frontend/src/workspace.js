@@ -1,6 +1,7 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { canEditCatalog, canRemoveRows } from './roles.js';
 import { api } from './api.js';
+import { withPendingMarketRegistrations } from './brands.js';
 import { draftFromSnapshot, restrictSnapshot } from './calculation.js';
 
 const cacheKey = 'calc-qc:offline:v1';
@@ -202,6 +203,12 @@ export function useWorkspace() {
 
     function installChange(kind, value, queue, local = false, updateDraft = true) {
         const account = user.value;
+        if (local && kind !== 'snapshot') {
+            const catalog = kind === 'catalog' ? value : value.catalog;
+            const brands = withPendingMarketRegistrations(catalog.brands, state.value.catalog.brands);
+            const localCatalog = { ...catalog, brands };
+            value = kind === 'catalog' ? localCatalog : { ...value, catalog: localCatalog };
+        }
         let workspace;
         if (kind === 'catalog') {
             workspace = { catalog: value, snapshot: restrictSnapshot(state.value.snapshot, value.brands) };
@@ -274,6 +281,54 @@ export function useWorkspace() {
         } catch (error) {
             if (error.status === 401) invalidate();
             if (error.status === 403) await refreshRole();
+            throw error;
+        } finally {
+            busy.value = false;
+        }
+    }
+
+    function applyAssistantDraft(patch) {
+        if (!user.value || busy.value) return false;
+        if (patch.catalogRevision !== state.value.catalog.revision) {
+            throw new Error('品牌库已变更，请重新确认要回填的品规');
+        }
+        const available = new Set(state.value.catalog.brands.map(brand => brand.id));
+        if (patch.items.some(row => !available.has(row.brandId) || draft.value[row.brandId]?.hidden)) {
+            throw new Error('回填明细包含已移除或隐藏的品规');
+        }
+        for (const { brandId, market, wholesale, quantity } of patch.items) {
+            const next = { ...draft.value[brandId] };
+            if (market != null) next.market = market;
+            if (wholesale != null) next.wholesale = wholesale;
+            if (quantity != null) next.quantity = String(quantity);
+            draft.value[brandId] = next;
+        }
+        return true;
+    }
+
+    async function saveAssistantMarketPrices(patch, target = 'snapshot') {
+        if (!user.value || busy.value) return false;
+        if (offline.value || hasChanges.value) throw new Error('请先连接并同步工作区，再保存市场价');
+        const accountId = user.value.id;
+        busy.value = true;
+        try {
+            const saveToCatalog = target === 'catalog';
+            if (saveToCatalog) checkWrite('catalog', patch);
+            const savePrices = saveToCatalog ? api.assistantCatalogMarketPrices : api.assistantMarketPrices;
+            const result = await savePrices(accountId, patch);
+            if (user.value?.id !== accountId) return false;
+            installChange(target, result, noPending());
+            if (!saveToCatalog) {
+                const saved = new Map(result.items.map(row => [row.brandId, row.market]));
+                for (const { brandId } of patch.items) {
+                    draft.value[brandId] = { ...draft.value[brandId], market: saved.get(brandId) };
+                }
+            }
+            return true;
+        } catch (error) {
+            if (error.status === 401) invalidate();
+            if (error.status === 403 && target === 'catalog') await refreshRole();
+            if (error.status === 0) offline.value = true;
             throw error;
         } finally {
             busy.value = false;
@@ -361,5 +416,6 @@ export function useWorkspace() {
         window.removeEventListener('storage', accountChanged);
     });
 
-    return { user, state, draft, ready, busy, offline, notice, hasChanges, authenticate, signOut, changePassword, commit, reconnect };
+    return { user, state, draft, ready, busy, offline, notice, hasChanges, authenticate, signOut, changePassword, commit, reconnect,
+        applyAssistantDraft, saveAssistantMarketPrices };
 }

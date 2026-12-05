@@ -1,4 +1,7 @@
 import brandAliases from '../../docs/data/brand-aliases.json' with { type: 'json' };
+import { newId as newBrandId } from './ids.js';
+
+export { newBrandId };
 
 // ---- 品牌索引 ----
 export function buildBrandIndex(brands) {
@@ -233,13 +236,26 @@ export function validCatalogPrice(value) {
         && Number(value.toFixed(6)) === value;
 }
 
-export function newBrandId() {
-    if (globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID();
-    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
-    bytes[6] = (bytes[6] & 15) | 64;
-    bytes[8] = (bytes[8] & 63) | 128;
-    const id = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
-    return [id.slice(0, 8), id.slice(8, 12), id.slice(12, 16), id.slice(16, 20), id.slice(20)].join('-');
+export function compareCatalogMarketRegistration(left, right) {
+    if (left.market == null) return right.market == null ? 0 : 1;
+    if (right.market == null) return -1;
+
+    // UTC timestamps can have different fractional precision. Compare without the trailing Z.
+    const leftTime = left.marketRegisteredAt?.slice(0, -1) ?? '';
+    const rightTime = right.marketRegisteredAt?.slice(0, -1) ?? '';
+    if (leftTime === rightTime) return 0;
+    return leftTime < rightTime ? 1 : -1;
+}
+
+export function withPendingMarketRegistrations(brands, previousBrands) {
+    const previousById = new Map(previousBrands.map(brand => [brand.id, brand]));
+    const savedAt = new Date().toISOString();
+    return brands.map(brand => {
+        const previous = previousById.get(brand.id);
+        const marketRegisteredAt = brand.market == null ? null
+            : brand.market === previous?.market ? previous.marketRegisteredAt ?? null : savedAt;
+        return { ...brand, marketRegisteredAt };
+    });
 }
 
 // Match occurrences by name so reordering retains each brand's stable ID and tags.

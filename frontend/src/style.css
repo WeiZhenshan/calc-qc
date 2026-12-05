@@ -183,6 +183,10 @@ textarea { resize: vertical; display: block; line-height: 1.65; }
 .sort-column span { font-size: 16px; }
 .catalog-pagination { padding: 12px 14px; border-top: 1px solid var(--line); --van-pagination-height: 44px; }
 .catalog-pagination .van-pagination__items { max-width: 420px; margin-inline: auto; }
+#page-brands .catalog-pagination .van-pagination__item { padding-inline: 0; }
+.catalog-page-jump { display: flex; align-items: center; gap: 6px; padding-inline: 6px; white-space: nowrap; }
+.catalog-page-jump input { width: 44px; height: var(--van-pagination-height); padding: 0 4px; text-align: center; }
+.catalog-page-jump .text-button { min-width: 44px; }
 .brand-row, .catalog-row { border-top: 1px solid var(--line); }
 .brand-info { min-width: 0; overflow-wrap: anywhere; }
 .brand-info strong { font-size: 15px; font-weight: 650; }
