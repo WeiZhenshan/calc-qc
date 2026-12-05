@@ -52,6 +52,24 @@ const catalogRows = computed(() => {
         .sort(compareCatalogMarketRegistration);
 });
 const { page, pageCount, pageRows, listStart, readPage } = useListPagination(catalogRows, search);
+const pageInput = ref(String(page.value));
+
+watch([page, pageCount, search], () => {
+    pageInput.value = String(page.value);
+});
+
+function jumpToPage() {
+    const input = pageInput.value.trim();
+    const target = Number(input);
+    if (!/^\d+$/.test(input) || target < 1 || target > pageCount.value) {
+        props.notify(`请输入 1 至 ${pageCount.value} 的页码`);
+        return;
+    }
+    pageInput.value = String(target);
+    if (target === page.value) return;
+    page.value = target;
+    readPage();
+}
 
 const textFromCatalog = computed(() => brandsToText(props.catalog.brands));
 const counts = computed(() => {
@@ -225,7 +243,16 @@ async function chooseFile(event) {
             <div v-if="!catalogRows.length" class="empty-state"><van-icon name="apps-o" /><p>{{ search ? '没有匹配的品牌' : '尚未添加品牌，可通过批量编辑录入' }}</p></div>
             <van-pagination v-if="pageCount > 1" v-model="page" :page-count="pageCount" mode="simple"
                 class="catalog-pagination" aria-label="品牌列表分页" prev-text="上一页" next-text="下一页" @change="readPage">
-                <template #pageDesc><span aria-live="polite">第 {{ page }} / {{ pageCount }} 页</span></template>
+                <template #pageDesc>
+                    <form class="catalog-page-jump" @submit.prevent="jumpToPage">
+                        <span aria-hidden="true">第</span>
+                        <input v-model="pageInput" type="text" inputmode="numeric" enterkeyhint="go"
+                            aria-label="品牌列表页码" aria-describedby="catalog-page-status" @focus="$event.target.select()">
+                        <span aria-hidden="true">/ {{ pageCount }} 页</span>
+                        <button class="text-button" type="submit">跳转</button>
+                        <span id="catalog-page-status" class="sr-only" aria-live="polite">第 {{ page }} 页，共 {{ pageCount }} 页</span>
+                    </form>
+                </template>
             </van-pagination>
         </section>
         <section v-else-if="section === 'tags'" class="ledger padded">
