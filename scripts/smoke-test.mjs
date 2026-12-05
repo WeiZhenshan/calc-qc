@@ -100,6 +100,10 @@ const brand = { id: randomUUID(), name: '验收品牌', wholesale: 100.56, marke
 const catalog = { ...initial, tags: [...initial.tags, tag], brands: [brand, ...initial.brands.slice().reverse()] };
 const updated = await (await expect(await a('/api/workspace/catalog', { user: alice.id, method: 'PUT', body: catalog }), 200)).json();
 assert.equal(updated.revision, initial.revision + 1);
+const getBrand = list => list.brands.find(row => row.id === brand.id);
+const firstRegistration = getBrand(updated).marketRegisteredAt;
+assert.ok(Number.isFinite(Date.parse(firstRegistration)));
+assert.equal(updated.brands.find(row => row.market == null).marketRegisteredAt, null);
 await expect(await a('/api/workspace/catalog', { user: alice.id, method: 'PUT', body: catalog }), 409);
 
 const item = { brandId: brand.id, wholesale: '100', market: '151', quantity: '3', hidden: false };
@@ -128,6 +132,7 @@ const imported = { catalog: { ...updated, brands: updated.brands.slice().reverse
 const restored = await (await expect(await a('/api/workspace/backup', {
     user: alice.id, method: 'PUT', body: imported,
 }), 200)).json();
+assert.equal(getBrand(restored.catalog).marketRegisteredAt, firstRegistration);
 
 const sharedMarketPath = '/api/assistant/catalog-market-prices';
 const price = { brandId: brand.id, market: '167.125' };
@@ -140,10 +145,13 @@ await expect(await a(sharedMarketPath, {
 const savedCatalog = await (await expect(await a(sharedMarketPath, {
     user: alice.id, method: 'POST', body: sharedUpdate,
 }), 200)).json();
+const latestRegistration = getBrand(savedCatalog).marketRegisteredAt;
+assert.ok(Date.parse(latestRegistration) > Date.parse(firstRegistration));
 assert.deepEqual(savedCatalog, {
     ...restored.catalog,
     revision: restored.catalog.revision + 1,
-    brands: restored.catalog.brands.map(row => row.id === brand.id ? { ...row, market: 167.125 } : row),
+    brands: restored.catalog.brands.map(row => row.id === brand.id
+        ? { ...row, market: 167.125, marketRegisteredAt: latestRegistration } : row),
 });
 await expect(await a(sharedMarketPath, { user: alice.id, method: 'POST', body: sharedUpdate }), 409);
 const aliceAfterSharedUpdate = await (await expect(await a('/api/workspace', { user: alice.id }), 200)).json();
@@ -157,4 +165,20 @@ const bobFinal = await (await b('/api/workspace', { user: bob.id })).json();
 assert.deepEqual(bobFinal.catalog, savedCatalog);
 assert.deepEqual(bobFinal.snapshot.items, [bobItem]);
 
-console.log('静态资源和离线清单、注册登录退出、CSRF、用户隔离、共享市场价持久化和权限、品牌版本冲突、快照和备份回滚验证通过。');
+await expect(await a('/api/auth/login', {
+    method: 'POST', body: new URLSearchParams({ username: alice.username, password: pass }),
+}), 204);
+async function editBrand(catalog, edit) {
+    const brands = catalog.brands.map(row => row.id === brand.id ? { ...row, ...edit } : row);
+    return (await expect(await a('/api/workspace/catalog', {
+        user: alice.id, method: 'PUT', body: { ...catalog, brands },
+    }), 200)).json();
+}
+const wholesaleOnly = await editBrand(savedCatalog, { wholesale: 101, marketRegisteredAt: '2000-01-01T00:00:00Z' });
+assert.equal(getBrand(wholesaleOnly).marketRegisteredAt, latestRegistration);
+const cleared = await editBrand(wholesaleOnly, { market: null });
+assert.equal(getBrand(cleared).marketRegisteredAt, null);
+const registeredAgain = await editBrand(cleared, { market: 170 });
+assert.ok(Date.parse(getBrand(registeredAgain).marketRegisteredAt) > Date.parse(latestRegistration));
+
+console.log('静态资源和离线清单、注册登录退出、CSRF、用户隔离、共享市场价及登记时间、品牌版本冲突、快照和备份回滚验证通过。');

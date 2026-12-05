@@ -42,11 +42,13 @@ class Workspace {
         var brandIds = new HashSet<String>();
         var brandRows = new ArrayList<Object[]>();
         var assignmentRows = new ArrayList<Object[]>();
+        var registeredAt = marketRegistrationTime();
         for (int i = 0; i < catalog.brands().size(); i++) {
             var brand = catalog.brands().get(i);
             String id = brand.id().toString();
             if (!brandIds.add(id)) badRequest("品牌 ID 重复");
-            brandRows.add(new Object[] {id, brand.name(), brand.wholesale(), brand.market(), i});
+            brandRows.add(new Object[] {id, brand.name(), brand.wholesale(), brand.market(), i,
+                    brand.market() == null ? null : registeredAt});
 
             var assigned = new HashSet<String>();
             for (int j = 0; j < brand.tags().size(); j++) {
@@ -59,9 +61,11 @@ class Workspace {
         jdbc.batchUpdate("DELETE FROM shared_brand WHERE id = ?", brandIds().stream()
                 .filter(id -> !brandIds.contains(id)).map(id -> new Object[] {id}).toList());
         jdbc.batchUpdate("""
-                INSERT INTO shared_brand (id, name, wholesale, market, sort_order)
-                VALUES (?, ?, ?, ?, ?) AS incoming
+                INSERT INTO shared_brand (id, name, wholesale, market, sort_order, market_registered_at)
+                VALUES (?, ?, ?, ?, ?, ?) AS incoming
                 ON DUPLICATE KEY UPDATE name = incoming.name, wholesale = incoming.wholesale,
+                    market_registered_at = CASE WHEN shared_brand.market <=> incoming.market
+                        THEN shared_brand.market_registered_at ELSE incoming.market_registered_at END,
                     market = incoming.market, sort_order = incoming.sort_order
                 """, brandRows);
         jdbc.update("DELETE FROM shared_tag");
@@ -76,7 +80,7 @@ class Workspace {
                 """, assignmentRows);
         jdbc.update("UPDATE shared_catalog SET revision = revision + 1 WHERE id = 1");
 
-        return new Catalog(revision + 1, catalog.tags(), catalog.brands());
+        return loadCatalog(revision + 1);
     }
 
     @Transactional
@@ -138,12 +142,20 @@ class Workspace {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "共享品牌库已变更，请重新确认要登记的市场价");
         }
         validateMarketPriceBrands(prices.items());
+        var registeredAt = marketRegistrationTime();
         var rows = prices.items().stream().map(price -> new Object[] {
-                price.market(), price.brandId().toString()
+                price.market(), registeredAt, price.market(), price.brandId().toString()
         }).toList();
-        jdbc.batchUpdate("UPDATE shared_brand SET market = ? WHERE id = ?", rows);
+        jdbc.batchUpdate("""
+                UPDATE shared_brand SET market_registered_at = IF(market <=> ?, market_registered_at, ?),
+                    market = ? WHERE id = ?
+                """, rows);
         jdbc.update("UPDATE shared_catalog SET revision = revision + 1 WHERE id = 1");
         return loadCatalog(revision + 1);
+    }
+
+    private Timestamp marketRegistrationTime() {
+        return jdbc.queryForObject("SELECT CURRENT_TIMESTAMP(6)", Timestamp.class);
     }
 
     private void validateMarketPriceBrands(List<MarketPrice> prices) {
@@ -191,8 +203,10 @@ class Workspace {
         });
         var brands = jdbc.query("SELECT * FROM shared_brand ORDER BY sort_order", (rs, i) -> {
             String id = rs.getString("id");
+            var registeredAt = rs.getTimestamp("market_registered_at");
             return new Brand(UUID.fromString(id), rs.getString("name"), rs.getBigDecimal("wholesale"),
-                    rs.getBigDecimal("market"), tagsByBrand.getOrDefault(id, List.of()));
+                    rs.getBigDecimal("market"), tagsByBrand.getOrDefault(id, List.of()),
+                    registeredAt == null ? null : registeredAt.toInstant());
         });
         return new Catalog(revision, tags, brands);
     }

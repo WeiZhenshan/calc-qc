@@ -1,6 +1,7 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { canEditCatalog, canRemoveRows } from './roles.js';
 import { api } from './api.js';
+import { withPendingMarketRegistrations } from './brands.js';
 import { draftFromSnapshot, restrictSnapshot } from './calculation.js';
 
 const cacheKey = 'calc-qc:offline:v1';
@@ -202,6 +203,12 @@ export function useWorkspace() {
 
     function installChange(kind, value, queue, local = false, updateDraft = true) {
         const account = user.value;
+        if (local && kind !== 'snapshot') {
+            const catalog = kind === 'catalog' ? value : value.catalog;
+            const brands = withPendingMarketRegistrations(catalog.brands, state.value.catalog.brands);
+            const localCatalog = { ...catalog, brands };
+            value = kind === 'catalog' ? localCatalog : { ...value, catalog: localCatalog };
+        }
         let workspace;
         if (kind === 'catalog') {
             workspace = { catalog: value, snapshot: restrictSnapshot(state.value.snapshot, value.brands) };

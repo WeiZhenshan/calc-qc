@@ -6,7 +6,7 @@ import { useListPagination } from './useListPagination.js';
 import BackToTop from './BackToTop.vue';
 import ExcelPriceUpload from './ExcelPriceUpload.vue';
 import WorkSheet from './WorkSheet.vue';
-import { brandsToText, matchMarketPriceRows, retainBrandIdentity, textToBrands } from './brands.js';
+import { brandsToText, compareCatalogMarketRegistration, matchMarketPriceRows, retainBrandIdentity, textToBrands } from './brands.js';
 
 const props = defineProps({
     active: Boolean, busy: Boolean, catalog: Object, saveCatalog: Function,
@@ -46,8 +46,11 @@ const sections = [
     { id: 'tags', name: '标签管理', icon: 'label-o' },
     { id: 'backup', name: '数据备份', icon: 'exchange' },
 ];
-const catalogRows = computed(() => props.catalog.brands.filter(brand =>
-    brand.name.toLowerCase().includes(search.value.trim().toLowerCase())));
+const catalogRows = computed(() => {
+    const query = search.value.trim().toLowerCase();
+    return props.catalog.brands.filter(brand => brand.name.toLowerCase().includes(query))
+        .sort(compareCatalogMarketRegistration);
+});
 const { page, pageCount, pageRows, listStart, readPage } = useListPagination(catalogRows, search);
 
 const textFromCatalog = computed(() => brandsToText(props.catalog.brands));

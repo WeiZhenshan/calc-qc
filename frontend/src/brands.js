@@ -236,6 +236,28 @@ export function validCatalogPrice(value) {
         && Number(value.toFixed(6)) === value;
 }
 
+export function compareCatalogMarketRegistration(left, right) {
+    if (left.market == null) return right.market == null ? 0 : 1;
+    if (right.market == null) return -1;
+
+    // UTC timestamps can have different fractional precision. Compare without the trailing Z.
+    const leftTime = left.marketRegisteredAt?.slice(0, -1) ?? '';
+    const rightTime = right.marketRegisteredAt?.slice(0, -1) ?? '';
+    if (leftTime === rightTime) return 0;
+    return leftTime < rightTime ? 1 : -1;
+}
+
+export function withPendingMarketRegistrations(brands, previousBrands) {
+    const previousById = new Map(previousBrands.map(brand => [brand.id, brand]));
+    const savedAt = new Date().toISOString();
+    return brands.map(brand => {
+        const previous = previousById.get(brand.id);
+        const marketRegisteredAt = brand.market == null ? null
+            : brand.market === previous?.market ? previous.marketRegisteredAt ?? null : savedAt;
+        return { ...brand, marketRegisteredAt };
+    });
+}
+
 // Match occurrences by name so reordering retains each brand's stable ID and tags.
 export function retainBrandIdentity(parsed, current) {
     const byName = new Map();

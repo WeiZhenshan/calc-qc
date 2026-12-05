@@ -1,5 +1,6 @@
 package io.calcqc;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
@@ -21,7 +22,8 @@ final class WorkspaceData {
             @NotBlank @Size(max = 120) String name,
             @NotNull @Positive @Digits(integer = 9, fraction = 6) BigDecimal wholesale,
             @Positive @Digits(integer = 9, fraction = 6) BigDecimal market,
-            @NotNull @Size(max = 500) List<@NotBlank @Size(max = 12) String> tags) {
+            @NotNull @Size(max = 500) List<@NotBlank @Size(max = 12) String> tags,
+            @JsonProperty(access = JsonProperty.Access.READ_ONLY) Instant marketRegisteredAt) {
     }
 
     record Catalog(
