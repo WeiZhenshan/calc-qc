@@ -48,10 +48,13 @@ const sections = [
 ];
 const catalogRows = computed(() => {
     const query = search.value.trim().toLowerCase();
-    return props.catalog.brands.filter(brand => brand.name.toLowerCase().includes(query))
-        .sort(compareCatalogMarketRegistration);
+    return props.catalog.brands.filter(brand => brand.name.toLowerCase().includes(query));
 });
-const { page, pageCount, pageRows, listStart, readPage } = useListPagination(catalogRows, search);
+const registeredRows = computed(() => catalogRows.value.filter(brand => brand.market != null)
+    .sort(compareCatalogMarketRegistration));
+const unregisteredRows = computed(() => catalogRows.value.filter(brand => brand.market == null));
+const { page, pageCount, pageRows, listStart, readPage } = useListPagination(unregisteredRows, search);
+const visibleRows = computed(() => [...registeredRows.value, ...pageRows.value]);
 
 const textFromCatalog = computed(() => brandsToText(props.catalog.brands));
 const counts = computed(() => {
@@ -99,10 +102,18 @@ async function saveText() {
     if (!text.value.trim()) return props.notify('品牌列表不能为空，请使用清空品牌库');
     const { brands, errors } = editorBrands();
     if (errors.length) return props.notify(errors.join('，'));
-    if (await props.saveCatalog({ ...props.catalog, brands: retainBrandIdentity(brands, props.catalog.brands) },
+    const updatedBrands = retainBrandIdentity(brands, props.catalog.brands);
+    const previousMarkets = new Map(props.catalog.brands.map(brand => [brand.id, brand.market]));
+    const registeredMarket = updatedBrands.some(brand => brand.market != null && brand.market !== previousMarkets.get(brand.id));
+    if (await props.saveCatalog({ ...props.catalog, brands: updatedBrands },
         `品牌库已保存（${brands.length} 个品牌）`)) {
         resetEditor();
         editing.value = false;
+        if (registeredMarket) {
+            search.value = '';
+            page.value = 1;
+            await readPage();
+        }
     }
 }
 
@@ -215,7 +226,7 @@ async function chooseFile(event) {
                 <van-search id="catalog-search" v-model="search" placeholder="搜索品牌名称" />
             </div>
             <div class="catalog-row catalog-labels"><span>品牌</span><span>标签</span><span>批发价</span><span>市场价</span></div>
-            <div v-for="brand in pageRows" :key="brand.id" class="catalog-row">
+            <div v-for="brand in visibleRows" :key="brand.id" class="catalog-row">
                 <div class="brand-info"><strong>{{ brand.name }}</strong></div>
                 <button type="button" class="brand-tag-button" :aria-label="'编辑 ' + brand.name + ' 的标签'" @click="openBrandTags(brand)">
                     <van-icon name="label-o" aria-hidden="true" />{{ brand.tags.join('、') || '标签' }}
@@ -224,7 +235,7 @@ async function chooseFile(event) {
             </div>
             <div v-if="!catalogRows.length" class="empty-state"><van-icon name="apps-o" /><p>{{ search ? '没有匹配的品牌' : '尚未添加品牌，可通过批量编辑录入' }}</p></div>
             <van-pagination v-if="pageCount > 1" v-model="page" :page-count="pageCount" mode="simple"
-                class="catalog-pagination" aria-label="品牌列表分页" prev-text="上一页" next-text="下一页" @change="readPage">
+                class="catalog-pagination" aria-label="未登记市场价的品牌分页" prev-text="上一页" next-text="下一页" @change="readPage">
                 <template #pageDesc><span aria-live="polite">第 {{ page }} / {{ pageCount }} 页</span></template>
             </van-pagination>
         </section>
