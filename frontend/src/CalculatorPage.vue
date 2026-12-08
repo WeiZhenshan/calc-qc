@@ -27,10 +27,6 @@ const sortKey = ref('');
 const descending = ref(false);
 const editingPrice = ref(null);
 const editingRow = ref(null);
-const pinsExpanded = ref(true);
-const tableHead = ref(null);
-const pinGroup = ref(null);
-const pinGroupHeight = ref(0);
 const pageHeading = ref(null);
 const balanceCard = ref(null);
 const showFloatingBalance = ref(false);
@@ -56,10 +52,17 @@ const catalogRows = computed(() => props.catalog.brands
         values: rowValues(brand, props.draft[brand.id]),
         result: calculateRow(brand, props.draft[brand.id]),
     })));
-const included = computed(() => catalogRows.value.filter(row => row.result));
-const totalQuantity = computed(() => included.value.reduce((sum, row) => sum + Number.parseInt(row.values.quantity, 10), 0));
+const taggedRows = computed(() => filter.value
+    ? catalogRows.value.filter(({ brand }) => brand.tags.includes(filter.value))
+    : catalogRows.value);
+const filledRows = computed(() => catalogRows.value.filter(({ values }) => hasMarket(values)));
+const totalQuantity = computed(() => taggedRows.value.reduce((sum, { result, values }) =>
+    sum + (result ? Number.parseInt(values.quantity, 10) : 0), 0));
 const hiddenCount = computed(() => props.catalog.brands.length - catalogRows.value.length);
-const totals = computed(() => summarize(props.catalog.brands, props.draft));
+const allTotals = computed(() => summarize(props.catalog.brands, props.draft));
+const totals = computed(() => filter.value
+    ? summarize(taggedRows.value.map(row => row.brand), props.draft)
+    : allTotals.value);
 const printTotals = computed(() => summarize(rows.value.map(row => row.brand), props.draft));
 const counts = computed(() => {
     const result = new Map();
@@ -73,7 +76,7 @@ function priceForSort(row) {
 }
 
 const sortedRows = computed(() => {
-    const list = [...catalogRows.value];
+    const list = [...taggedRows.value];
     const direction = descending.value ? -1 : 1;
     if (sortKey.value === 'name') {
         list.sort((a, b) => direction * byName.compare(a.brand.name, b.brand.name));
@@ -90,38 +93,29 @@ const sortedRows = computed(() => {
 
 const rows = computed(() => {
     const search = query.value.trim().toLowerCase();
-    return sortedRows.value.filter(({ brand }) =>
-        (!filter.value || brand.tags.includes(filter.value)) && brand.name.toLowerCase().includes(search));
+    return sortedRows.value
+        .filter(({ brand }) => brand.name.toLowerCase().includes(search))
+        .sort((a, b) => Number(hasMarketForSort(b)) - Number(hasMarketForSort(a)));
 });
 
-function hasMarket(row) {
-    return String(row.values.market).trim() !== '';
+function hasMarket(values) {
+    return String(values.market).trim() !== '';
 }
 
-function isPinned(row) {
-    return editingRow.value?.id === row.brand.id ? editingRow.value.pinned : hasMarket(row);
+function hasMarketForSort({ brand, values }) {
+    return editingRow.value?.id === brand.id ? editingRow.value.hadMarket : hasMarket(values);
 }
 
-const pinnedRows = computed(() => sortedRows.value.filter(isPinned));
-const otherRows = computed(() => rows.value.filter(row => !isPinned(row)));
-const { page, pageCount, pageRows, listStart, readPage } =
-    useListPagination(otherRows, [query, filter, sortKey, descending]);
-const groups = computed(() => {
-    const result = [];
-    if (pinnedRows.value.length) {
-        result.push({ key: 'pinned', rows: pinsExpanded.value ? pinnedRows.value : [] });
-    }
-    result.push({ key: 'other', rows: pageRows.value });
-    return result;
+const listControls = [query, filter, sortKey, descending];
+const { page, pageCount, pageRows, listStart, readPage } = useListPagination(rows, listControls);
+watch([...listControls, page], () => {
+    editingRow.value = null;
+    editingPrice.value = null;
 });
 
 // Wait until focus leaves the row, so moving from price to quantity keeps the same inputs.
-function beginRowEdit(id, pinned, target) {
-    if (editingRow.value?.id !== id) editingRow.value = { id, pinned };
-    if (!pinned && pinGroup.value &&
-        target.getBoundingClientRect().top < pinGroup.value.getBoundingClientRect().bottom) {
-        target.scrollIntoView({ block: 'nearest' });
-    }
+function beginRowEdit(id, values) {
+    if (editingRow.value?.id !== id) editingRow.value = { id, hadMarket: hasMarket(values) };
 }
 
 function endRowEdit(event) {
@@ -157,40 +151,17 @@ watch(floatingBalance, (card, _, onCleanup) => {
     observer.observe(card);
     onCleanup(() => observer.disconnect());
 }, { flush: 'post' });
-watch(pinGroup, (group, _, onCleanup) => {
-    pinGroupHeight.value = 0;
-    if (!group) return;
-    const observer = new ResizeObserver(() => {
-        pinGroupHeight.value = group.offsetHeight;
-    });
-    observer.observe(group);
-    onCleanup(() => observer.disconnect());
-}, { flush: 'post' });
-
 function update(id, field, value) {
     props.draft[id] = { ...props.draft[id], [field]: value };
 }
 
-async function togglePins() {
-    const revealRows = !pinsExpanded.value &&
-        tableHead.value.getBoundingClientRect().bottom < pinGroup.value.getBoundingClientRect().top;
-    pinsExpanded.value = !pinsExpanded.value;
-    if (revealRows) {
-        await nextTick();
-        tableHead.value?.scrollIntoView({ block: 'start' });
-    }
-}
-
 function clearMarketPrices() {
-    const filledRows = catalogRows.value.filter(hasMarket);
-    if (!filledRows.length) return;
-
-    tableHead.value?.focus({ preventScroll: true });
-    for (const { brand } of filledRows) {
+    const filled = filledRows.value;
+    if (!filled.length) return;
+    for (const { brand } of filled) {
         update(brand.id, 'market', '');
     }
-    pinsExpanded.value = true;
-    props.notify(`已清除 ${filledRows.length} 款市场价，点击「保存计算」可保存`);
+    props.notify(`已清除 ${filled.length} 款市场价，点击「保存计算」可保存`);
 }
 
 function restoreAll() {
@@ -278,7 +249,7 @@ function save() {
 }
 
 async function share() {
-    const { cost, revenue, profit, count } = totals.value;
+    const { cost, revenue, profit, count } = allTotals.value;
     const text = [
         '💰 卷烟差价计算',
         `总成本：${money(cost)}`,
@@ -330,7 +301,7 @@ async function print() {
 }
 
 function exportCsv() {
-    download('差价计算.csv', calculationCsv(props.catalog.brands, props.draft, totals.value), 'text/csv;charset=utf-8');
+    download('差价计算.csv', calculationCsv(props.catalog.brands, props.draft, allTotals.value), 'text/csv;charset=utf-8');
 }
 
 function runAction(action) {
@@ -341,7 +312,7 @@ function runAction(action) {
 
 <template>
     <section v-show="active" id="page-calc" role="tabpanel" aria-labelledby="tab-calc"
-        :style="{ '--floating-balance-height': floatingBalanceHeight + 'px', '--pin-group-height': pinGroupHeight + 'px' }">
+        :style="{ '--floating-balance-height': floatingBalanceHeight + 'px' }">
         <header class="page-head">
             <h1 ref="pageHeading" tabindex="-1">差价计算</h1>
             <div class="actions">
@@ -350,11 +321,11 @@ function runAction(action) {
             </div>
         </header>
 
-        <section ref="balanceCard" class="balance" aria-label="全部品牌计算汇总">
+        <section ref="balanceCard" class="balance" :aria-label="filter ? filter + '计算汇总' : '全部品牌计算汇总'">
             <div class="balance-main">
                 <div class="balance-label"><van-icon name="balance-o" aria-hidden="true" />利润差价</div>
                 <strong class="balance-amount">{{ money(totals.profit) }}</strong>
-                <span class="balance-count">本次计算 · {{ totals.count }} 款 · {{ totalQuantity }} 条</span>
+                <span class="balance-count">{{ filter || '本次计算' }} · {{ totals.count }} 款 · {{ totalQuantity }} 条</span>
             </div>
             <dl class="balance-detail">
                 <div><dt>总成本</dt><dd>{{ money(totals.cost) }}</dd></div>
@@ -376,7 +347,7 @@ function runAction(action) {
             <button v-if="hiddenCount" type="button" class="text-button restore" :disabled="busy" @click="restoreAll">
                 恢复已移除的品牌（{{ hiddenCount }}）
             </button>
-            <div ref="tableHead" class="table-head row-grid" role="group" aria-label="价格明细排序" tabindex="-1">
+            <div ref="listStart" class="table-head row-grid" role="group" aria-label="价格明细排序" tabindex="-1">
                 <button v-for="column in sortColumns" :key="column.key" type="button" class="sort-column"
                     :aria-pressed="sortKey === column.key"
                     :aria-label="column.label + (sortKey === column.key ? (descending ? '，当前降序' : '，当前升序') : '排序')"
@@ -385,48 +356,32 @@ function runAction(action) {
                 </button>
                 <span>市场价</span><span>数量</span><span>小计差价</span>
             </div>
-            <div v-for="group in groups" :key="group.key" :class="group.key === 'pinned' ? 'pin-group' : 'ledger-flow'"
-                :ref="el => { if (group.key === 'pinned') pinGroup = el }">
-                <div v-if="group.key === 'pinned'" class="pin-heading">
-                    <button type="button" class="pin-toggle" :aria-expanded="pinsExpanded" aria-controls="pinned-price-rows" @click="togglePins">
-                        <strong>已填市场价 <span>· {{ pinnedRows.length }} 款</span></strong>
-                        <span>{{ pinsExpanded ? '收起' : '展开' }} <van-icon :name="pinsExpanded ? 'arrow-up' : 'arrow-down'" aria-hidden="true" /></span>
-                    </button>
-                    <button type="button" class="text-button danger pin-clear" :disabled="busy"
-                        aria-label="一键清除已填市场价" @click="clearMarketPrices">一键清除</button>
-                </div>
-                <div v-if="group.key === 'other'" :ref="el => { listStart = el }" tabindex="-1" class="other-heading">
-                    <strong v-if="pinnedRows.length && otherRows.length">待填市场价 · {{ otherRows.length }} 款</strong>
-                </div>
-                <div :id="group.key === 'pinned' ? 'pinned-price-rows' : undefined" :class="{ 'pin-rows': group.key === 'pinned' }">
-                    <div v-for="{ brand, result, values } in group.rows" :key="brand.id" class="brand-row row-grid"
-                        @focusin="beginRowEdit(brand.id, group.key === 'pinned', $event.target)" @focusout="endRowEdit">
-                        <div class="row-identity">
-                            <div class="brand-info">
-                                <strong>{{ brand.name }}</strong>
-                                <div v-if="brand.tags.length" class="row-tags">
-                                    <button v-for="tag in brand.tags" :key="tag" type="button" class="tag-link"
-                                        :aria-pressed="filter === tag" @click="chooseTag(filter === tag ? '' : tag)">{{ tag }}</button>
-                                </div>
-                            </div>
-                            <output class="difference" :class="{ loss: result?.profit < 0, pending: !result }"
-                                :aria-label="brand.name + ' 小计差价'">{{ result ? (result.profit > 0 ? '+' : '') + money(result.profit) : '待计算' }}</output>
+            <div v-for="{ brand, result, values } in pageRows" :key="brand.id" class="brand-row row-grid"
+                @focusin="beginRowEdit(brand.id, values)" @focusout="endRowEdit">
+                <div class="row-identity">
+                    <div class="brand-info">
+                        <strong>{{ brand.name }}</strong>
+                        <div v-if="brand.tags.length" class="row-tags">
+                            <button v-for="tag in brand.tags" :key="tag" type="button" class="tag-link"
+                                :aria-pressed="filter === tag" @click="chooseTag(filter === tag ? '' : tag)">{{ tag }}</button>
                         </div>
-                        <label class="entry wholesale"><span>批发价</span>
-                            <input :aria-label="brand.name + ' 批发价'" type="number" inputmode="decimal" step="any" min="0"
-                                :disabled="busy" :value="values.wholesale" @focus="editingPrice = { id: brand.id, value: values.wholesale }"
-                                @blur="editingPrice = null" @input="update(brand.id, 'wholesale', $event.target.value)">
-                        </label>
-                        <label class="entry market"><span>市场价</span>
-                            <input :aria-label="brand.name + ' 市场价'" type="number" inputmode="decimal" placeholder="待填写" step="any" min="0"
-                                :disabled="busy" :value="values.market" @input="update(brand.id, 'market', $event.target.value)">
-                        </label>
-                        <label class="entry quantity"><span>数量（条）</span>
-                            <input :aria-label="brand.name + ' 数量'" type="number" inputmode="numeric" min="1" max="9999" step="1"
-                                :disabled="busy" :value="values.quantity" @input="update(brand.id, 'quantity', $event.target.value)">
-                        </label>
                     </div>
+                    <output class="difference" :class="{ loss: result?.profit < 0, pending: !result }"
+                        :aria-label="brand.name + ' 小计差价'">{{ result ? (result.profit > 0 ? '+' : '') + money(result.profit) : '待计算' }}</output>
                 </div>
+                <label class="entry wholesale"><span>批发价</span>
+                    <input :aria-label="brand.name + ' 批发价'" type="number" inputmode="decimal" step="any" min="0"
+                        :disabled="busy" :value="values.wholesale" @focus="editingPrice = { id: brand.id, value: values.wholesale }"
+                        @blur="editingPrice = null" @input="update(brand.id, 'wholesale', $event.target.value)">
+                </label>
+                <label class="entry market"><span>市场价</span>
+                    <input :aria-label="brand.name + ' 市场价'" type="number" inputmode="decimal" placeholder="待填写" step="any" min="0"
+                        :disabled="busy" :value="values.market" @input="update(brand.id, 'market', $event.target.value)">
+                </label>
+                <label class="entry quantity"><span>数量（条）</span>
+                    <input :aria-label="brand.name + ' 数量'" type="number" inputmode="numeric" min="1" max="9999" step="1"
+                        :disabled="busy" :value="values.quantity" @input="update(brand.id, 'quantity', $event.target.value)">
+                </label>
             </div>
             <div v-if="!rows.length" class="empty-state">
                 <van-icon name="search" /><p>{{ query || filter ? '没有匹配的品牌' : hiddenCount ? '当前品牌均已移除' : '品牌库为空' }}</p>
@@ -444,7 +399,7 @@ function runAction(action) {
                 <div class="floating-profit">
                     <dt>利润差价</dt>
                     <dd>{{ money(totals.profit) }}</dd>
-                    <dd class="floating-count">{{ totals.count }} 款 · {{ totalQuantity }} 条</dd>
+                    <dd class="floating-count">{{ filter ? filter + ' · ' : '' }}{{ totals.count }} 款 · {{ totalQuantity }} 条</dd>
                 </div>
                 <div><dt>总成本</dt><dd>{{ money(totals.cost) }}</dd></div>
                 <div><dt>市场价合计</dt><dd>{{ money(totals.revenue) }}</dd></div>
@@ -466,6 +421,7 @@ function runAction(action) {
             <button class="option" type="button" @click="runAction(share)">分享全部汇总<van-icon name="share-o" /></button>
             <button class="option" type="button" @click="runAction(exportCsv)">导出全部明细 CSV<van-icon name="down" /></button>
             <button class="option" type="button" @click="runAction(print)">打印当前明细<van-icon name="orders-o" /></button>
+            <button class="option danger" type="button" :disabled="busy || !filledRows.length" @click="runAction(clearMarketPrices)">一键清除已填市场价</button>
             <button class="option danger" type="button" :disabled="busy" @click="runAction(clear)">清空当前计算<van-icon name="delete-o" /></button>
         </WorkSheet>
         <WorkSheet v-if="canEditCatalog" v-model="adding" title="添加品牌">

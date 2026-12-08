@@ -1,9 +1,10 @@
 <script setup>
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 
-const props = defineProps({ busy: Boolean, notice: String, authenticate: Function });
+const props = defineProps({ busy: Boolean, notice: String, usernameOnly: Boolean, authenticate: Function });
 const mode = ref('login');
 const usernamePattern = String.raw`[A-Za-z0-9_.\-]{3,32}`;
+const validateUsername = computed(() => props.usernameOnly || mode.value === 'register');
 const username = ref('');
 const password = ref('');
 const reveal = ref(false);
@@ -19,7 +20,8 @@ function switchMode() {
 async function submit() {
     error.value = '';
     try {
-        await props.authenticate(mode.value, { username: username.value, password: password.value });
+        if (props.usernameOnly) await props.authenticate('local', { username: username.value });
+        else await props.authenticate(mode.value, { username: username.value, password: password.value });
     } catch (reason) {
         error.value = reason.message;
         password.value = '';
@@ -40,25 +42,25 @@ async function submit() {
             </section>
             <section class="auth-form-panel">
                 <h1>{{ mode === 'login' ? '登录工作区' : '创建账号' }}</h1>
-                <p class="auth-intro">管理品牌价格，保存你的差价计算。</p>
+                <p class="auth-intro">{{ usernameOnly ? '首次使用该用户名时会自动创建账号。' : '管理品牌价格，保存你的差价计算。' }}</p>
                 <form class="form-stack" @submit.prevent="submit">
                     <label>用户名
                         <input v-model.trim="username" type="text" autocomplete="username" required placeholder="输入用户名"
-                            maxlength="32" :minlength="mode === 'register' ? 3 : undefined" :pattern="mode === 'register' ? usernamePattern : undefined"
-                            autocapitalize="none" spellcheck="false">
+                            maxlength="32" :minlength="validateUsername ? 3 : undefined" :pattern="validateUsername ? usernamePattern : undefined"
+                            :aria-describedby="validateUsername ? 'username-hint' : undefined" autocapitalize="none" spellcheck="false">
                     </label>
-                    <label>密码
+                    <label v-if="!usernameOnly">密码
                         <span class="password-wrap"><input v-model="password" :type="reveal ? 'text' : 'password'"
                             :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" required
                             :minlength="mode === 'register' ? 8 : undefined" maxlength="72" placeholder="输入密码">
                         <button type="button" :aria-label="reveal ? '隐藏密码' : '显示密码'" :aria-pressed="reveal" @click="reveal = !reveal">
                             <van-icon :name="reveal ? 'eye-o' : 'closed-eye'" /></button></span>
                     </label>
-                    <p v-if="mode === 'register'" class="hint">用户名为 3 至 32 位英文字母、数字或 ._-，密码至少 8 位。</p>
+                    <p v-if="validateUsername" id="username-hint" class="hint">用户名为 3 至 32 位英文字母、数字或 ._-{{ usernameOnly ? '。' : '，密码至少 8 位。' }}</p>
                     <p v-if="error || notice" class="auth-error" role="alert">{{ error || notice }}</p>
                     <van-button block type="primary" native-type="submit" :loading="busy">{{ mode === 'login' ? '登录' : '注册并登录' }}</van-button>
                 </form>
-                <button class="text-button auth-switch" type="button" :disabled="busy" @click="switchMode">
+                <button v-if="!usernameOnly" class="text-button auth-switch" type="button" :disabled="busy" @click="switchMode">
                     {{ mode === 'login' ? '注册账号' : '返回登录' }} <van-icon name="arrow" />
                 </button>
             </section>

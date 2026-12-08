@@ -6,6 +6,7 @@ import jakarta.validation.constraints.Size;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -20,9 +21,14 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 class Accounts implements UserDetailsService {
+    private static final String USERNAME_PATTERN = "[A-Za-z0-9_.-]{3,32}";
+    private static final String USERNAME_MESSAGE = "用户名须为 3 至 32 位英文字母、数字或 ._-";
+
+    record Username(@NotNull @Pattern(regexp = USERNAME_PATTERN, message = USERNAME_MESSAGE) String username) {
+    }
+
     record Credentials(
-            @NotNull @Pattern(regexp = "[A-Za-z0-9_.-]{3,32}",
-                    message = "用户名须为 3 至 32 位英文字母、数字或 ._-") String username,
+            @NotNull @Pattern(regexp = USERNAME_PATTERN, message = USERNAME_MESSAGE) String username,
             @NotNull @Size(min = 8, max = 72, message = "密码长度须为 8 至 72 个字符") String password) {
     }
 
@@ -45,13 +51,27 @@ class Accounts implements UserDetailsService {
     @Transactional
     public void register(Credentials credentials) {
         checkPasswordByteLength(credentials.password(), "密码");
-        String username = normalize(credentials.username());
         try {
-            jdbc.update("INSERT INTO app_user (username, password_hash) VALUES (?, ?)",
-                    username, passwords.encode(credentials.password()));
+            insert(credentials.username(), credentials.password());
         } catch (DuplicateKeyException e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "用户名已存在");
         }
+    }
+
+    UserDetails loadOrCreateLocalUser(String username) {
+        var account = find(username);
+        if (account.isPresent()) return userDetails(account.get());
+        try {
+            insert(username, UUID.randomUUID().toString());
+        } catch (DuplicateKeyException e) {
+            // Another request created this username after the lookup.
+        }
+        return loadUserByUsername(username);
+    }
+
+    private void insert(String username, String password) {
+        jdbc.update("INSERT INTO app_user (username, password_hash) VALUES (?, ?)",
+                normalize(username), passwords.encode(password));
     }
 
     void changePassword(Account account, PasswordChange change) {
@@ -73,7 +93,10 @@ class Accounts implements UserDetailsService {
 
     @Override
     public UserDetails loadUserByUsername(String username) {
-        var account = require(username);
+        return userDetails(require(username));
+    }
+
+    private static UserDetails userDetails(Account account) {
         return User.withUsername(account.username()).password(account.passwordHash()).roles(account.role().name()).build();
     }
 

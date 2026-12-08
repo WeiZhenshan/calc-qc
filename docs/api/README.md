@@ -7,6 +7,8 @@
 | GET | `/api/auth/csrf` | 返回 `{headerName, token}` |
 | POST | `/api/auth/register` | JSON `{username, password}`。成功返回 201 |
 | POST | `/api/auth/login` | 表单 `application/x-www-form-urlencoded`，字段为 `username`、`password`。成功返回 204 |
+| GET | `/api/auth/options` | 返回 `{usernameOnly}`，表示当前请求是否可用本机用户名登录 |
+| POST | `/api/auth/local-login` | 启用本机用户名登录时，提交 JSON `{username}`。首次使用的用户名自动创建商户账号。成功返回 204 |
 | GET | `/api/auth/me` | 返回已登录账号 `{id, username, role}` |
 | POST | `/api/auth/logout` | 结束会话，返回 204 |
 | GET | `/api/workspace` | 返回 `{catalog, snapshot}`。无快照时 `snapshot` 为 `null` |

@@ -10,6 +10,7 @@ spring:
       max-file-size: 10MB
       max-request-size: 11MB
 calcqc:
+  local-username-login: ${CALC_QC_LOCAL_USERNAME_LOGIN:false}
   agent-url: ${CALC_QC_AGENT_URL:http://127.0.0.1:3010}
   speech:
     api-key: ${SPEECH_TO_TEXT_API_KEY:}

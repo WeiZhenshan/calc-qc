@@ -62,6 +62,7 @@ export function useWorkspace() {
     const ready = ref(false);
     const busy = ref(false);
     const notice = ref('');
+    const usernameOnly = ref(false);
     const hasChanges = computed(() => hasPending(pending.value));
 
     function remember(account, workspace, queue, required = false) {
@@ -117,6 +118,7 @@ export function useWorkspace() {
     }
 
     async function start() {
+        const loginOptions = api.loginOptions().catch(() => null);
         try {
             await finishPendingLogout();
             await loadAccount(await api.me());
@@ -131,20 +133,26 @@ export function useWorkspace() {
                 notice.value = error.message;
             }
         } finally {
+            usernameOnly.value = (await loginOptions)?.usernameOnly === true;
             ready.value = true;
         }
     }
 
     async function authenticate(mode, credentials) {
+        if (busy.value) return;
         busy.value = true;
         try {
             await finishPendingLogout();
-            if (mode === 'register') await api.register(credentials);
-            try {
-                await api.login(credentials);
-            } catch (error) {
-                if (error.status === 401) throw new Error('用户名或密码不正确');
-                throw error;
+            if (mode === 'local') {
+                await api.localLogin(credentials);
+            } else {
+                if (mode === 'register') await api.register(credentials);
+                try {
+                    await api.login(credentials);
+                } catch (error) {
+                    if (error.status === 401) throw new Error('用户名或密码不正确');
+                    throw error;
+                }
             }
             await loadAccount(await api.me());
             notice.value = '';
@@ -416,6 +424,6 @@ export function useWorkspace() {
         window.removeEventListener('storage', accountChanged);
     });
 
-    return { user, state, draft, ready, busy, offline, notice, hasChanges, authenticate, signOut, changePassword, commit, reconnect,
+    return { user, state, draft, ready, busy, offline, notice, usernameOnly, hasChanges, authenticate, signOut, changePassword, commit, reconnect,
         applyAssistantDraft, saveAssistantMarketPrices };
 }

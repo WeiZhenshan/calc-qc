@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 
 const base = process.env.TEST_BASE_URL ?? 'http://127.0.0.1:8080';
+const usernameOnly = process.env.CALC_QC_LOCAL_USERNAME_LOGIN === 'true';
 const pass = 'calc-qc-smoke-password';
 const nonce = randomUUID().slice(0, 12);
 
@@ -63,6 +64,10 @@ for (const file of files) {
 }
 await expect(await a('/api/workspace'), 401);
 await expect(await a('/api/auth/register', { method: 'POST', token: false, body: { username: 'invalid', password: pass } }), 403);
+const options = await expect(await a('/api/auth/options'), 200);
+assert.deepEqual(await options.json(), { usernameOnly });
+const localLogin = (send, username, token = true) => send('/api/auth/local-login', { method: 'POST', body: { username }, token });
+if (!usernameOnly) await expect(await localLogin(a, 'local-' + nonce), 404);
 
 const alice = await registerAndLogIn(a, 'a-' + nonce);
 const bob = await registerAndLogIn(b, 'b-' + nonce);
@@ -180,5 +185,26 @@ const cleared = await editBrand(wholesaleOnly, { market: null });
 assert.equal(getBrand(cleared).marketRegisteredAt, null);
 const registeredAgain = await editBrand(cleared, { market: 170 });
 assert.ok(Date.parse(getBrand(registeredAgain).marketRegisteredAt) > Date.parse(latestRegistration));
+
+if (usernameOnly) {
+    const existing = client();
+    await expect(await localLogin(existing, bob.username, false), 403);
+    await expect(await localLogin(existing, '?'), 400);
+    await expect(await localLogin(existing, bob.username.toUpperCase()), 204);
+    assert.deepEqual(await (await expect(await existing('/api/auth/me'), 200)).json(), bob);
+    const restored = await expect(await existing('/api/workspace', { user: bob.id }), 200);
+    assert.deepEqual((await restored.json()).snapshot.items, [bobItem]);
+    await expect(await existing('/api/auth/logout', { method: 'POST' }), 204);
+    await expect(await existing('/api/auth/me'), 401);
+
+    const first = client(), second = client();
+    const username = 'local-' + nonce;
+    await Promise.all([localLogin(first, username), localLogin(second, username.toUpperCase())]
+        .map(async response => expect(await response, 204)));
+    const firstAccount = await (await expect(await first('/api/auth/me'), 200)).json();
+    const secondAccount = await (await expect(await second('/api/auth/me'), 200)).json();
+    assert.deepEqual(firstAccount, { id: firstAccount.id, username, role: 'MERCHANT' });
+    assert.deepEqual(secondAccount, firstAccount);
+}
 
 console.log('静态资源和离线清单、注册登录退出、CSRF、用户隔离、共享市场价及登记时间、品牌版本冲突、快照和备份回滚验证通过。');

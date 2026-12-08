@@ -45,8 +45,10 @@ async function request(path, { method = 'GET', data, user, signal } = {}) {
 
 export const api = {
     me: () => request('/auth/me'),
+    loginOptions: () => request('/auth/options'),
     register: data => request('/auth/register', { method: 'POST', data }),
     login: data => request('/auth/login', { method: 'POST', data: new URLSearchParams(data) }),
+    localLogin: data => request('/auth/local-login', { method: 'POST', data }),
     logout: () => request('/auth/logout', { method: 'POST' }),
     async changePassword(user, data) {
         const controller = new AbortController();

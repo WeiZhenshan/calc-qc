@@ -12,7 +12,7 @@ import { download, encodeBackup, parseBackup, readLegacyStorage } from './backup
 import { snapshotFromDraft } from './calculation.js';
 
 const app = useWorkspace();
-const { user, state, draft, ready, busy, offline, notice, hasChanges } = app;
+const { user, state, draft, ready, busy, offline, notice, usernameOnly, hasChanges } = app;
 const page = ref('calc');
 const toast = ref('');
 const legacy = ref(readLegacyStorage());
@@ -159,7 +159,7 @@ async function savePassword() {
 
 <template>
     <main v-if="!ready" class="connection" role="status" aria-busy="true">正在连接工作区…</main>
-    <AuthPanel v-else-if="!user" :busy="busy" :notice="notice" :authenticate="app.authenticate" />
+    <AuthPanel v-else-if="!user" :busy="busy" :notice="notice" :username-only="usernameOnly" :authenticate="app.authenticate" />
     <template v-else>
         <header class="masthead">
             <div class="masthead-inner">
@@ -188,15 +188,15 @@ async function savePassword() {
                 <header class="page-head"><h1>用户中心</h1></header>
                 <dl class="ledger account-details">
                     <div><dt>用户名</dt><dd>{{ user.username }}</dd></div>
-                    <div><dt>密码</dt><dd><span aria-label="密码已设置">••••••••</span></dd></div>
+                    <div v-if="!usernameOnly"><dt>密码</dt><dd><span aria-label="密码已设置">••••••••</span></dd></div>
                     <div><dt>角色</dt><dd>{{ roleNames[user.role] || '商户' }}</dd></div>
                 </dl>
                 <div class="profile-actions">
-                    <van-button :disabled="busy" @click="passwordOpen = true">修改密码</van-button>
+                    <van-button v-if="!usernameOnly" :disabled="busy" @click="passwordOpen = true">修改密码</van-button>
                     <van-button :disabled="busy" @click="signOut">退出登录</van-button>
                 </div>
             </section>
-            <WorkSheet v-model="passwordOpen" title="修改密码" :busy="busy">
+            <WorkSheet v-if="!usernameOnly" v-model="passwordOpen" title="修改密码" :busy="busy">
                 <form class="form-stack" @submit.prevent="savePassword">
                     <input type="text" name="username" autocomplete="username" :value="user.username" hidden>
                     <label>当前密码
